@@ -44,8 +44,8 @@ export async function renderInvitation(input, dir) {
   const size = Math.min(74, Math.floor(1380 / [...name].length));
   const filter = [
     '[0:v]scale=1080:1920:flags=lanczos,setsar=1[base]',
-    "[base][1:v]overlay=x=90:y=1608:enable='lt(t,3)'[ribbon]",
-    `[ribbon]drawtext=fontfile=regular.ttf:text='Especially for':fontsize=43:fontcolor=0x51432f:x=(w-tw)/2:y=1626:enable='lt(t,3)',drawtext=fontfile=bold-italic.ttf:textfile=name.txt:expansion=none:fontsize=${size}:fontcolor=0x3e3021:x=(w-tw)/2:y=1680:enable='lt(t,3)'[v]`
+    "[base][1:v]overlay=x=90:y=1536:enable='lt(t,3)'[ribbon]",
+    `[ribbon]drawtext=fontfile=regular.ttf:text='Especially for':fontsize=43:fontcolor=0x51432f:x=(w-tw)/2:y=1554:enable='lt(t,3)',drawtext=fontfile=bold-italic.ttf:textfile=name.txt:expansion=none:fontsize=${size}:fontcolor=0x3e3021:x=(w-tw)/2:y=1608:enable='lt(t,3)'[v]`
   ].join(';');
   await run(['-hide_banner','-loglevel','error','-nostdin','-y','-threads','2',
     '-i',join(assets,'master.mp4'),'-i',join(assets,'ribbon.png'),

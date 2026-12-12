@@ -44,14 +44,14 @@ export async function renderInvitation(input, dir) {
   const size = Math.min(74, Math.floor(1380 / [...name].length));
   const filter = [
     '[0:v]scale=1080:1920:flags=lanczos,setsar=1[base]',
-    "[base][1:v]overlay=x=90:y=1536:enable='lt(t,3)'[ribbon]",
-    `[ribbon]drawtext=fontfile=regular.ttf:text='Especially for':fontsize=43:fontcolor=0x51432f:x=(w-tw)/2:y=1554:enable='lt(t,3)',drawtext=fontfile=bold-italic.ttf:textfile=name.txt:expansion=none:fontsize=${size}:fontcolor=0x3e3021:x=(w-tw)/2:y=1608:enable='lt(t,3)'[v]`
+    "[base][1:v]overlay=x=90:y=1496:enable='lt(t,3)'[ribbon]",
+    `[ribbon]drawtext=fontfile=regular.ttf:text='Especially for':fontsize=43:fontcolor=0x51432f:x=(w-tw)/2:y=1514:enable='lt(t,3)',drawtext=fontfile=bold-italic.ttf:textfile=name.txt:expansion=none:fontsize=${size}:fontcolor=0x3e3021:x=(w-tw)/2:y=1568:enable='lt(t,3)'[v]`
   ].join(';');
   await run(['-hide_banner','-loglevel','error','-nostdin','-y','-threads','2',
     '-i',join(assets,'master.mp4'),'-i',join(assets,'ribbon.png'),
     '-filter_complex_threads','2','-filter_complex',filter,
     '-map','[v]','-map','0:a:0','-c:v','libx264','-threads','2','-preset','veryfast',
-    '-pix_fmt','yuv420p','-r','30','-b:v','2400k','-maxrate','2600k','-bufsize','5200k',
+    '-pix_fmt','yuv420p','-r','30','-b:v','2800k','-maxrate','3200k','-bufsize','6400k',
     '-c:a','aac','-b:a','128k','-movflags','+faststart',out], dir);
   if ((await stat(out)).size > 16000000) throw new Error('Rendered video exceeds the WhatsApp size limit.');
   return out;

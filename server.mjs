@@ -10,8 +10,9 @@ import { normalizeName, normalizePhone, renderInvitation } from './render.mjs';
 const root = fileURLToPath(new URL('./', import.meta.url));
 const password = process.env.ADMIN_PASSWORD;
 const user = process.env.ADMIN_USER || 'admin';
-const localMode = process.env.NODE_ENV !== 'production' && !password;
-if (!localMode && (!password || password.length < 12)) throw new Error('Set ADMIN_PASSWORD (at least 12 characters).');
+const publicShareMode = process.env.PUBLIC_SHARE_MODE === 'true';
+const localMode = !publicShareMode && process.env.NODE_ENV !== 'production' && !password;
+if (!publicShareMode && !localMode && (!password || password.length < 12)) throw new Error('Set ADMIN_PASSWORD (at least 12 characters).');
 const cfg = {
   token: process.env.WHATSAPP_TOKEN,
   id: process.env.WHATSAPP_PHONE_NUMBER_ID,
@@ -19,7 +20,7 @@ const cfg = {
   template: process.env.WHATSAPP_TEMPLATE_NAME,
   lang: process.env.WHATSAPP_TEMPLATE_LANGUAGE
 };
-const enabled = Boolean(cfg.token && /^\d+$/.test(cfg.id || '') &&
+const enabled = !publicShareMode && Boolean(cfg.token && /^\d+$/.test(cfg.id || '') &&
   /^v\d+\.\d+$/.test(cfg.version || '') && /^[a-z0-9_]+$/.test(cfg.template || '') &&
   /^[a-z]{2,3}(?:_[A-Z]{2})?$/.test(cfg.lang || ''));
 const hash = s => createHash('sha256').update(s).digest();
@@ -105,7 +106,7 @@ const server=http.createServer(async (req,res)=>{
   if (localMode && !/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(req.headers.host || '')) {
     json(res,403,{error:'Local access only.'});return;
   }
-  if (!localMode && !timingSafeEqual(hash(req.headers.authorization || ''),expected)) {
+  if (!publicShareMode && !localMode && !timingSafeEqual(hash(req.headers.authorization || ''),expected)) {
     res.writeHead(401,{'WWW-Authenticate':'Basic realm="Private invitation sender", charset="UTF-8"'});res.end('Authentication required');return;
   }
   const path=new URL(req.url,'http://localhost').pathname;
@@ -122,6 +123,7 @@ const server=http.createServer(async (req,res)=>{
     }
     let input,name,phone;
     const send=path==='/api/send';
+    if(send&&publicShareMode){json(res,403,{error:'Automatic sending is disabled in public share mode.'});return;}
     try {
       input=await body(req); name=normalizeName(input.name);
       if(send){phone=normalizePhone(input.phone);if(input.consent!==true)throw new Error('Confirm the guest agreed to receive the invitation.');}
@@ -149,4 +151,4 @@ const server=http.createServer(async (req,res)=>{
   }catch(e){if(!res.headersSent)json(res,500,{error:'Server error.'});else res.destroy();}
 });
 server.requestTimeout=15000;
-server.listen(Number(process.env.PORT||3000),localMode?'127.0.0.1':'0.0.0.0',()=>console.log(localMode?'Invitation sender ready (local, no login).':'Invitation sender ready.'));
+server.listen(Number(process.env.PORT||3000),localMode?'127.0.0.1':'0.0.0.0',()=>console.log(publicShareMode?'Invitation sender ready (public sharing, no login).':localMode?'Invitation sender ready (local, no login).':'Invitation sender ready.'));

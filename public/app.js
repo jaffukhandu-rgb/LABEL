@@ -19,8 +19,15 @@ video.addEventListener('pause',()=>{$('play').textContent='Play';$('play').setAt
 $('play').onclick=()=>video.paused?video.play().catch(()=>{$('status').textContent='Unable to play preview.';}):video.pause();
 $('mute').onclick=()=>{video.muted=!video.muted;$('mute').textContent=video.muted?'Unmute':'Mute';$('mute').setAttribute('aria-label',video.muted?'Unmute video':'Mute video');};
 seek.oninput=()=>{video.currentTime=Number(seek.value);refresh();};
-guest.oninput=()=>{file=null;status('');refresh();};
+guest.oninput=()=>{file=null;status('');$('progress-panel').hidden=true;refresh();};
 function status(message){$('status').textContent=message;}
+function progress(value, stage){
+  const percent=Math.max(0,Math.min(100,Math.floor(value)));
+  $('progress-panel').hidden=false;
+  $('generation-progress').value=percent;
+  $('progress-percent').textContent=percent+'%';
+  $('progress-stage').textContent=stage;
+}
 function canShareVideo(){
   try{return Boolean(file&&navigator.share&&navigator.canShare?.({files:[file]}));}
   catch{return false;}
@@ -38,6 +45,44 @@ async function shareVideo(){
     status(error.name==='AbortError'?'Sharing cancelled. Tap Share video to try again.':'Sharing could not open. Try again or download the MP4.');
   }finally{busy=false;refresh();}
 }
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+async function checked(response){
+  if(response.ok)return response;
+  const data=await response.json().catch(()=>({}));
+  throw new Error(data.error||'Server request failed. Please try again.');
+}
+async function generateVideo(name){
+  const start=await checked(await fetch('/api/jobs',{method:'POST',headers:{'Content-Type':'application/json','X-Invitation-Request':'1'},body:JSON.stringify({name})}));
+  const {id}=await start.json();
+  const path='/api/jobs/'+encodeURIComponent(id);
+  const deadline=Date.now()+240000;
+  while(true){
+    if(Date.now()>deadline)throw new Error('Video generation is taking too long. Please try again.');
+    const job=await (await checked(await fetch(path,{cache:'no-store'}))).json();
+    progress(job.percent,job.stage);
+    if(job.state==='failed')throw new Error(job.error||'Video generation failed.');
+    if(job.state==='ready')break;
+    await sleep(750);
+  }
+  progress(95,'Downloading video to your device');
+  const response=await checked(await fetch(path+'/video'));
+  let blob;
+  const total=Number(response.headers.get('Content-Length'));
+  if(response.body?.getReader && total>0){
+    const reader=response.body.getReader();let received=0;const chunks=[];
+    while(true){
+      const {done,value}=await reader.read();if(done)break;
+      chunks.push(value);received+=value.byteLength;
+      progress(95+Math.min(4,Math.floor(5*received/total)),'Downloading video to your device');
+    }
+    if(received!==total)throw new Error('Video download was interrupted. Please try again.');
+    blob=new Blob(chunks,{type:'video/mp4'});
+  }else blob=await response.blob();
+  if(!blob.size)throw new Error('The generated video is empty. Please try again.');
+  // Release the temporary server file only after the entire video arrives.
+  void fetch(path,{method:'DELETE',headers:{'X-Invitation-Request':'1'}}).catch(()=>{});
+  return new File([blob],'wedding-invitation.mp4',{type:'video/mp4'});
+}
 async function submit(share){
   if(busy||!$('form').reportValidity())return;
   if(file){
@@ -45,15 +90,14 @@ async function submit(share){
     download(file);status(share?'Video downloaded. Open WhatsApp and attach it.':'Video download started.');return;
   }
   busy=true;refresh();
-  status('Generating personalized MP4… Please keep this page open.');
+  progress(0,'Preparing video');status('Please keep this page open.');
   try{
-    const response=await fetch('/api/generate',{method:'POST',headers:{'Content-Type':'application/json','X-Invitation-Request':'1'},body:JSON.stringify({name:guest.value})});
-    if(!response.ok){const data=await response.json();throw new Error(data.error||'Request failed.');}
-    const blob=await response.blob();file=new File([blob],'wedding-invitation.mp4',{type:'video/mp4'});
+    file=await generateVideo(guest.value);
+    progress(100,'Video ready');
     if(!share){download(file);status('Video download started. You can also share the same video.');}
     else if(canShareVideo())status('Video ready. Tap Share video, then choose WhatsApp and a contact.');
     else status('This browser cannot share video files directly. Tap Download video, then attach it in WhatsApp.');
-  }catch(error){file=null;status(error.message||'Request failed.');}
+  }catch(error){file=null;$('progress-stage').textContent='Generation stopped';status(error.message||'Request failed.');}
   finally{busy=false;refresh();}
 }
 $('form').onsubmit=e=>{e.preventDefault();return submit(true);};

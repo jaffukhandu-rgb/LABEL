@@ -1,7 +1,7 @@
 import http from 'node:http';
 import { createReadStream, openAsBlob } from 'node:fs';
 import { stat, mkdtemp, rm } from 'node:fs/promises';
-import { timingSafeEqual, createHash } from 'node:crypto';
+import { timingSafeEqual, createHash, randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,6 +27,35 @@ const hash = s => createHash('sha256').update(s).digest();
 const expected = hash('Basic '+Buffer.from(`${user}:${password}`).toString('base64'));
 let busy = false;
 const attempts = new Map();
+const jobs = new Map();
+const jobLifetime = 5 * 60 * 1000;
+async function removeJob(id, job) {
+  if (jobs.get(id) !== job || job.state === 'running' || job.readers) return;
+  jobs.delete(id);
+  if (job.dir) await rm(job.dir,{recursive:true,force:true}).catch(()=>{});
+}
+function expireJob(id, job) {
+  setTimeout(() => {
+    if (job.readers) expireJob(id,job);
+    else void removeJob(id,job);
+  },jobLifetime).unref();
+}
+async function runJob(id, job, name) {
+  try {
+    job.dir=await mkdtemp(join(tmpdir(),'invite-'));
+    job.out=await renderInvitation(name,job.dir,(percent,stage)=>{
+      job.percent=Math.max(job.percent,percent);job.stage=stage;
+    });
+    job.state='ready';job.percent=95;job.stage='Video ready';
+  } catch(e) {
+    console.error('Invitation job failed:',e.message.slice(0,1000));
+    job.state='failed';job.error=e.message.includes('timed out')?'Video generation timed out. Please try again.':'Video generation failed. Please try again.';
+    if(job.dir)await rm(job.dir,{recursive:true,force:true}).catch(()=>{});
+  } finally {
+    busy=false;expireJob(id,job);
+  }
+}
+
 function json(res, status, data) {
   res.writeHead(status, {'Content-Type':'application/json; charset=utf-8'});
   res.end(JSON.stringify(data));
@@ -115,7 +144,26 @@ const server=http.createServer(async (req,res)=>{
       const [file,type]=staticFiles[path];await stream(req,res,join(root,file),type);return;
     }
     if(req.method==='GET' && path==='/api/config'){json(res,200,{autoSend:enabled});return;}
-    if(req.method!=='POST'||!['/api/generate','/api/send'].includes(path)){json(res,404,{error:'Not found'});return;}
+    const jobRoute = /^\/api\/jobs\/([0-9a-f-]{36})(\/video)?$/.exec(path);
+    if(jobRoute){
+      const id=jobRoute[1],job=jobs.get(id);
+      if(!job){json(res,404,{error:'Video session expired. Generate it again.'});return;}
+      if(req.method==='GET'&&!jobRoute[2]){
+        json(res,200,{state:job.state,percent:job.percent,stage:job.stage,error:job.error});return;
+      }
+      if(req.method==='GET'&&jobRoute[2]){
+        if(job.state!=='ready'){json(res,409,{error:'Video is not ready.'});return;}
+        job.readers++;
+        try{await stream(req,res,job.out,'video/mp4',true);}finally{job.readers--;}
+        return;
+      }
+      if(req.method==='DELETE'&&!jobRoute[2]&&req.headers['x-invitation-request']==='1'){
+        if(job.state==='running'||job.readers){json(res,409,{error:'Video is still in use.'});return;}
+        await removeJob(id,job);json(res,200,{released:true});return;
+      }
+      json(res,405,{error:'Method not allowed.'});return;
+    }
+    if(req.method!=='POST'||!['/api/generate','/api/send','/api/jobs'].includes(path)){json(res,404,{error:'Not found'});return;}
     // Cross-origin pages cannot set this header without a successful CORS preflight.
     if(req.headers['x-invitation-request']!=='1'||!req.headers['content-type']?.startsWith('application/json')||
       (req.headers['sec-fetch-site'] && !['same-origin','none'].includes(req.headers['sec-fetch-site']))) {
@@ -130,6 +178,12 @@ const server=http.createServer(async (req,res)=>{
     } catch(e){json(res,400,{error:e.message});return;}
     if(send&&!enabled){json(res,503,{error:'WhatsApp API is not configured. Generate and share manually.'});return;}
     if(busy){json(res,409,{error:'Another invitation is being generated. Try again after it finishes.'});return;}
+    if(path==='/api/jobs'){
+      if(jobs.size>=8){json(res,429,{error:'Too many recent video requests. Please try again shortly.'});return;}
+      const id=randomUUID(),job={state:'running',percent:0,stage:'Preparing video',readers:0};
+      busy=true;jobs.set(id,job);void runJob(id,job,name);
+      json(res,202,{id});return;
+    }
     const key=send?hash(`${phone}\n${name}`).toString('hex'):null;
     for(const [k,t] of attempts)if(Date.now()-t>86400000)attempts.delete(k);
     if(send&&attempts.has(key)){json(res,409,{error:'This invitation was already submitted or its status is uncertain. Check WhatsApp before retrying.'});return;}

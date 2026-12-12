@@ -10,7 +10,8 @@ import { normalizeName, normalizePhone, renderInvitation } from './render.mjs';
 const root = fileURLToPath(new URL('./', import.meta.url));
 const password = process.env.ADMIN_PASSWORD;
 const user = process.env.ADMIN_USER || 'admin';
-if (!password || password.length < 12) throw new Error('Set ADMIN_PASSWORD (at least 12 characters).');
+const localMode = process.env.NODE_ENV !== 'production' && !password;
+if (!localMode && (!password || password.length < 12)) throw new Error('Set ADMIN_PASSWORD (at least 12 characters).');
 const cfg = {
   token: process.env.WHATSAPP_TOKEN,
   id: process.env.WHATSAPP_PHONE_NUMBER_ID,
@@ -101,7 +102,10 @@ const server=http.createServer(async (req,res)=>{
   res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('Referrer-Policy','no-referrer');
   res.setHeader('Content-Security-Policy',"default-src 'self'; media-src 'self' blob:; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
-  if (!timingSafeEqual(hash(req.headers.authorization || ''),expected)) {
+  if (localMode && !/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(req.headers.host || '')) {
+    json(res,403,{error:'Local access only.'});return;
+  }
+  if (!localMode && !timingSafeEqual(hash(req.headers.authorization || ''),expected)) {
     res.writeHead(401,{'WWW-Authenticate':'Basic realm="Private invitation sender", charset="UTF-8"'});res.end('Authentication required');return;
   }
   const path=new URL(req.url,'http://localhost').pathname;
@@ -145,4 +149,4 @@ const server=http.createServer(async (req,res)=>{
   }catch(e){if(!res.headersSent)json(res,500,{error:'Server error.'});else res.destroy();}
 });
 server.requestTimeout=15000;
-server.listen(Number(process.env.PORT||3000),'0.0.0.0',()=>console.log('Invitation sender ready.'));
+server.listen(Number(process.env.PORT||3000),localMode?'127.0.0.1':'0.0.0.0',()=>console.log(localMode?'Invitation sender ready (local, no login).':'Invitation sender ready.'));

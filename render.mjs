@@ -11,8 +11,15 @@ const fonts = windows
   : '/usr/share/fonts/truetype/liberation';
 export function normalizeName(input) {
   if (typeof input !== 'string') throw new Error('Enter a guest name.');
-  const name = input.trim().replace(/ +/g, ' ');
-  if (!/^[\p{L}\p{M}\p{N} .,'’&()-]{1,48}$/u.test(name)) throw new Error('Use 1–48 letters, numbers or common name punctuation.');
+  if (/\p{C}/u.test(input)) throw new Error('Guest names cannot contain control or invisible characters.');
+  const name = input.trim().replace(/\p{Zs}+/gu, ' ');
+  if (!name) throw new Error('Enter a guest name.');
+  if ([...name].length > 48) throw new Error('Guest name must be 48 characters or fewer.');
+  // Text is passed through a UTF-8 file with FFmpeg expansion disabled.
+  // Allow visible punctuation and common symbols, not markup or filter expressions.
+  if (!/^[\p{L}\p{M}\p{N}\p{P}\p{Sc} +=]+$/u.test(name) || /[{}<>]/u.test(name)) {
+    throw new Error('Use letters, numbers and punctuation such as #, @, &, !, /, or +. Avoid emojis and braces.');
+  }
   return name;
 }
 export function normalizePhone(input) {
